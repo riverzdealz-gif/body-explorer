@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Body Explorer VR</title>
+<meta name="description" content="Explore the human body in VR: tap organs to learn what they do, then take the quiz.">
+<meta name="theme-color" content="#ff6b4a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a cheerful science-museum guide talking to a seven-year-old
+   IDEA: a giant see-through "glass body" exhibit you can walk around and poke
+   PICTURE: the 3D body itself fills the screen, each organ a bold, friendly colour
+   COLOUR and TYPE: sky-blue hall, sunny floor, coral accent; Baloo 2 throughout
+   LAYOUT: full-screen scene, slim toolbar on top, one info card bottom-left */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#17232e);--ink:light-dark(#14212b,#eef4f8);--soft:light-dark(#566673,#a9b8c4);--acc:#ff6b4a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#cfe8f7;color:var(--ink);font:17px/1.45 "Baloo 2",system-ui,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.top{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px max(2vw,10px);pointer-events:none}
+.top>*{pointer-events:auto}
+h1{margin:0 auto 0 4px;font-size:34px;line-height:1.05;font-weight:800;color:#14212b}
+.b{font:inherit;font-weight:700;font-size:16px;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:var(--bg);color:var(--ink);box-shadow:0 2px 0 rgba(20,33,43,.15);cursor:pointer}
+.b[aria-pressed=true]{background:var(--acc);color:#fff}
+.b:focus-visible{outline:3px solid #14212b;outline-offset:2px}
+#vr{background:#14212b;color:#fff}
+.card{position:fixed;left:max(2vw,10px);bottom:max(2vw,10px);width:min(430px,calc(100% - 20px));max-height:46vh;overflow:auto;background:var(--bg);border-radius:22px;padding:16px 20px 18px;box-shadow:0 12px 32px rgba(20,33,43,.22)}
+.card h2{display:flex;align-items:center;gap:10px;margin:0;font-size:32px;line-height:1.05;font-weight:800;text-wrap:balance}
+#cd{flex:none;width:22px;height:22px;border-radius:50%;background:var(--acc)}
+.card p{margin:8px 0 0}
+#cf{color:var(--soft)}
+.stars{margin-top:6px;font-size:28px;letter-spacing:2px;color:#f2a900}
+.go{margin-top:10px;background:var(--acc);color:#fff}
+.tip{position:fixed;right:max(2vw,10px);bottom:max(2vw,10px);max-width:260px;padding:8px 14px;border-radius:14px;background:rgba(255,255,255,.75);color:#14212b;font-size:14px;line-height:1.35}
+@media(max-width:600px){h1{font-size:26px;width:100%}.b{padding:0 14px;font-size:15px}.card h2{font-size:26px}.card{max-height:40vh}.tip{display:none}}
+</style></head><body>
+<canvas id="c" aria-label="3D see-through human body. Drag to spin it, tap a part to learn about it."></canvas>
+<div class="top">
+  <h1>Body Explorer</h1>
+  <button class="b" id="mExp" aria-pressed="true">Explore</button>
+  <button class="b" id="mQuiz" aria-pressed="false">Quiz</button>
+  <button class="b" id="tSkin" aria-pressed="true">Skin</button>
+  <button class="b" id="tVoice" aria-pressed="false">Read aloud</button>
+  <button class="b" id="vr" hidden>Enter VR</button>
+</div>
+<div class="card" aria-live="polite">
+  <h2><span id="cd"></span><span id="ct">Loading the body…</span></h2>
+  <p id="cb">Getting the organs ready.</p>
+  <p id="cf"></p>
+  <div id="cx"></div>
+</div>
+<div class="tip">Drag to spin · Scroll or pinch to zoom · Tap a part<br>On a Meta Quest, press <b>Enter VR</b></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('ct').textContent='Could not load 3D';$('cb').textContent='Check your internet connection and reload the page.';return}
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+const PARTS=[
+ {id:'brain',name:'Brain',color:'#f48fb1',does:'Your brain is the boss of your body. It helps you think, remember, feel and move.',fact:'Your brain sends messages along your nerves faster than a race car can drive.',hint:'It lives inside your head.'},
+ {id:'heart',name:'Heart',color:'#d7263d',does:'Your heart is a strong muscle that pumps blood all around your body, day and night.',fact:'Your heart is about as big as your fist and beats around 100,000 times every day.',hint:'It sits in your chest, between your lungs.'},
+ {id:'lungs',name:'Lungs',color:'#f7a1b5',does:'Your lungs fill up with air when you breathe in. They take oxygen from the air and pass it into your blood.',fact:'Your left lung is a little smaller than your right one, to make room for your heart.',hint:'Two big pink sponges in your chest.'},
+ {id:'stomach',name:'Stomach',color:'#f4a259',does:'Your stomach is a stretchy bag that squeezes and mixes your food with special juices to break it down.',fact:'The rumbling sound your tummy makes is your stomach and intestines squeezing air and food along.',hint:'An orange bag just under the ribs.'},
+ {id:'liver',name:'Liver',color:'#8e3b2e',does:'Your liver cleans your blood and makes a juice called bile that helps break down fatty food.',fact:'Your liver is the biggest organ inside your body, and it can grow back if part of it gets hurt.',hint:'A big brown organ tucked under the ribs.'},
+ {id:'small',name:'Small intestine',color:'#f2b49f',does:'This long, curly tube soaks up the good stuff from your food, called nutrients, so your body can use it.',fact:'Stretched out, it is about 20 feet (6 meters) long. That is taller than a giraffe!',hint:'The curly tangle in the middle of your belly.'},
+ {id:'large',name:'Large intestine',color:'#c98a5b',does:'Your large intestine soaks up water from leftover food and turns what is left into poop.',fact:'It is wider than the small intestine but much shorter, about 5 feet (1.5 meters) long.',hint:'It makes a big upside-down U around the curly tube.'},
+ {id:'kidneys',name:'Kidneys',color:'#a4303f',does:'Your two kidneys clean your blood and turn the waste and extra water into pee.',fact:'Each kidney is shaped like a bean and is about the size of a computer mouse.',hint:'Two dark red beans near your back.'},
+ {id:'bladder',name:'Bladder',color:'#f6d04d',does:'Your bladder is a stretchy balloon that holds your pee until you get to the bathroom.',fact:'When your bladder starts to fill up, it sends a message to your brain that says "time to go!"',hint:'A small yellow balloon at the very bottom of your belly.'},
+ {id:'bones',name:'Bones',color:'#d8cba8',does:'Your skeleton holds you up, helps you move, and protects soft parts like your heart and lungs.',fact:'Grown-ups have 206 bones. Babies are born with about 300, and some join together as they grow!',hint:'Look for the backbone, the ribs, or the long bones in the arms and legs.'}
+];
+const P={};PARTS.forEach(p=>{P[p.id]=p;p.mats=[]});
+
+/* ---------- scene ---------- */
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.xr.enabled=true;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#cfe8f7');
+scene.fog=new THREE.Fog('#cfe8f7',7,18);
+const camera=new THREE.PerspectiveCamera(50,1,.03,50);
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);
+scene.add(new THREE.HemisphereLight('#ffffff','#f3d49b',.95));
+const sun=new THREE.DirectionalLight('#ffffff',.75);sun.position.set(2,4,3);scene.add(sun);
+const back=new THREE.DirectionalLight('#bfe0ff',.35);back.position.set(-2,2,-4);scene.add(back);
+const floor=new THREE.Mesh(new THREE.CircleGeometry(9,64),new THREE.MeshStandardMaterial({color:'#ffe2a3',roughness:.9}));
+floor.rotation.x=-Math.PI/2;scene.add(floor);
+
+const body=new THREE.Group();body.position.set(0,.08,-1.5);scene.add(body);
+const plat=new THREE.Mesh(new THREE.CylinderGeometry(.62,.68,.08,48),new THREE.MeshStandardMaterial({color:'#ffffff',roughness:.5}));
+plat.position.y=-.04;body.add(plat);
+
+const pickables=[];
+const std=c=>new THREE.MeshStandardMaterial({color:c,roughness:.45,metalness:0});
+function part(id){const g=new THREE.Group();g.userData.part=id;body.add(g);P[id].group=g;return g}
+function m(g,geo,color,pos,scale,rot){
+  const mt=std(color);const mesh=new THREE.Mesh(geo,mt);
+  mesh.position.set(pos[0],pos[1],pos[2]);
+  if(scale)mesh.scale.set(scale[0],scale[1],scale[2]);
+  if(rot)mesh.rotation.set(rot[0],rot[1],rot[2]);
+  mesh.userData.part=g.userData.part;P[g.userData.part].mats.push(mt);
+  g.add(mesh);pickables.push(mesh);return mesh;
+}
+const sph=(r,w=32,h=24)=>new THREE.SphereGeometry(r,w,h);
+const cyl=(r,h)=>new THREE.CylinderGeometry(r,r,h,14);
+
+/* skin */
+const skin=new THREE.Group();body.add(skin);
+const skinMat=new THREE.MeshStandardMaterial({color:'#ffcfae',transparent:true,opacity:.2,roughness:.6,depthWrite:false});
+const sk=(geo,pos,scale,rot)=>{const s=new THREE.Mesh(geo,skinMat);s.position.set(...pos);if(scale)s.scale.set(...scale);if(rot)s.rotation.set(...rot);s.renderOrder=2;skin.add(s)};
+sk(sph(.125),[0,1.66,0],[1,1.08,1.05]);
+sk(new THREE.CylinderGeometry(.055,.06,.12,20),[0,1.52,0]);
+sk(new THREE.CapsuleGeometry(.2,.22,8,24),[0,1.2,0],[1.15,1,.7]);
+sk(sph(.2),[0,.9,0],[1.05,.55,.65]);
+[-1,1].forEach(s=>{
+  sk(new THREE.CapsuleGeometry(.048,.6,6,16),[s*.3,1.13,0],null,[0,0,s*.12]);
+  sk(sph(.05),[s*.34,.75,0],[.8,1.2,.6]);
+  sk(new THREE.CapsuleGeometry(.075,.72,6,16),[s*.1,.45,0]);
+  sk(sph(.06),[s*.1,.03,.05],[1,.5,2]);
+});
+
+/* brain: wrinkly sphere */
+{const g=part('brain');const geo=sph(.088,64,48);const pa=geo.attributes.position,v=new THREE.Vector3();
+ for(let i=0;i<pa.count;i++){v.fromBufferAttribute(pa,i).normalize();const d=1+.05*Math.sin(v.x*30+v.y*9)*Math.sin(v.z*26+v.y*15);v.multiplyScalar(.088*d);pa.setXYZ(i,v.x,v.y,v.z)}
+ geo.computeVertexNormals();m(g,geo,P.brain.color,[0,1.69,0],[1,.82,1.12]);}
+/* lungs */
+{const g=part('lungs'),c=P.lungs.color;
+ m(g,sph(.085),c,[-.088,1.29,-.01],[1,1.55,.95]);
+ m(g,sph(.085),c,[.088,1.28,-.01],[.88,1.5,.95]);
+ m(g,cyl(.016,.2),'#f7c6d0',[0,1.47,0]);
+ m(g,cyl(.011,.08),'#f7c6d0',[-.03,1.36,0],null,[0,0,-.75]);
+ m(g,cyl(.011,.08),'#f7c6d0',[.03,1.36,0],null,[0,0,.75]);}
+/* heart */
+{const g=part('heart');g.position.set(.035,1.25,.075);g.rotation.z=-.35;const c=P.heart.color;
+ m(g,sph(.033),c,[-.02,.02,0]);m(g,sph(.033),c,[.02,.02,0]);
+ m(g,new THREE.ConeGeometry(.048,.075,24),c,[0,-.035,0],null,[Math.PI,0,0]);
+ m(g,new THREE.TorusGeometry(.02,.008,8,16,Math.PI),'#e04a5c',[.005,.055,0]);
+ m(g,cyl(.008,.05),'#3a6fd8',[-.03,.06,0]);}
+/* liver, stomach */
+m(part('liver'),sph(.1),P.liver.color,[-.06,1.075,.02],[1.25,.55,.75],[0,0,.25]);
+m(part('stomach'),sph(.06),P.stomach.color,[.085,1.06,.035],[1.3,.85,.8],[0,0,-.5]);
+/* intestines */
+m(part('small'),new THREE.TorusKnotGeometry(.05,.013,180,12,3,7),P.small.color,[0,.95,.03],[1,.8,.6]);
+m(part('large'),new THREE.TorusGeometry(.105,.02,12,48,Math.PI*1.55),P.large.color,[0,.96,.035],[1,.85,1],[0,0,-.275*Math.PI]);
+/* kidneys, bladder */
+{const g=part('kidneys');[-1,1].forEach(s=>m(g,sph(.035,24,16),P.kidneys.color,[s*.085,1.04,-.085],[.8,1.4,.7],[0,0,s*.2]))}
+m(part('bladder'),sph(.038,24,16),P.bladder.color,[0,.82,.03],[1,.85,.9]);
+/* bones */
+{const g=part('bones'),c='#efe6cf';
+ for(let i=0;i<18;i++)m(g,new THREE.CylinderGeometry(.021,.021,.03,12),c,[0,.88+i*.04,-.105]);
+ for(let i=0;i<6;i++){const r=.18-Math.abs(i-2)*.008;m(g,new THREE.TorusGeometry(r,.009,6,40,Math.PI*1.7),c,[0,1.16+i*.05,0],[1.15,.7,1],[-Math.PI/2,0,-.35*Math.PI])}
+ m(g,new THREE.BoxGeometry(.03,.2,.012),c,[0,1.3,.118]);
+ m(g,cyl(.012,.38),c,[0,1.49,.06],null,[0,0,Math.PI/2]);
+ m(g,new THREE.TorusGeometry(.13,.028,8,32,Math.PI*1.3),c,[0,.9,0],[1.1,.75,1.8],[-Math.PI/2,0,-.15*Math.PI]);
+ [-1,1].forEach(s=>{
+  m(g,cyl(.018,.42),c,[s*.1,.63,0]);m(g,sph(.026,16,12),c,[s*.1,.415,0]);m(g,cyl(.015,.4),c,[s*.1,.2,0]);
+  m(g,cyl(.015,.28),c,[s*.31,1.27,0],null,[0,0,s*.12]);m(g,cyl(.012,.26),c,[s*.33,.97,0],null,[0,0,s*.12]);
+ });}
+
+/* floating blood cells for atmosphere */
+const cells=[];
+for(let i=0;i<22;i++){const cm=new THREE.Mesh(new THREE.TorusGeometry(.07,.04,10,24),new THREE.MeshStandardMaterial({color:'#e63946',roughness:.5}));
+ const a=Math.random()*Math.PI*2,r=3+Math.random()*4;cm.position.set(Math.cos(a)*r,.6+Math.random()*2.6,-1.5+Math.sin(a)*r);
+ cm.scale.z=.5;cm.rotation.set(Math.random()*3,Math.random()*3,0);cm.userData.ph=Math.random()*6;cm.userData.y=cm.position.y;scene.add(cm);cells.push(cm)}
+
+/* ---------- VR panel ---------- */
+const panelG=new THREE.Group();panelG.position.set(-1.0,1.25,-1.15);panelG.rotation.y=.55;panelG.visible=false;scene.add(panelG);
+const pc=document.createElement('canvas');pc.width=1024;pc.height=680;const pg=pc.getContext('2d');const ptex=new THREE.CanvasTexture(pc);
+const panel=new THREE.Mesh(new THREE.PlaneGeometry(.9,.6),new THREE.MeshBasicMaterial({map:ptex,transparent:true}));panel.position.y=.24;panelG.add(panel);
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function wrap(g,t,x,y,w,lh){let line='';for(const wd of t.split(' ')){const test=line?line+' '+wd:wd;if(g.measureText(test).width>w&&line){g.fillText(line,x,y);y+=lh;line=wd}else line=test}if(line){g.fillText(line,x,y);y+=lh}return y}
+const F='"Baloo 2", sans-serif';
+let card={title:'',body:'',fact:'',color:'#ff6b4a'};
+function drawPanel(){const c=card,g=pg;g.clearRect(0,0,1024,680);g.fillStyle='#ffffff';rr(g,0,0,1024,680,48);g.fill();
+ g.fillStyle=c.color;g.beginPath();g.arc(84,96,26,0,7);g.fill();
+ let fs=72;g.fillStyle='#14212b';do{g.font=`800 ${fs}px ${F}`;fs-=4}while(g.measureText(c.title).width>840&&fs>36);
+ g.textBaseline='middle';g.fillText(c.title,128,100);g.textBaseline='alphabetic';
+ g.font=`600 40px ${F}`;let y=wrap(g,c.body,60,210,904,50);
+ if(c.fact){g.fillStyle='#566673';g.font=`500 36px ${F}`;y=wrap(g,c.fact,60,y+16,904,46)}
+ if(c.stars){g.fillStyle='#f2a900';g.font='700 54px sans-serif';g.fillText(c.stars,60,Math.min(y+50,600))}
+ g.fillStyle='#8797a3';g.font=`500 28px ${F}`;g.fillText('Trigger: pick a part   ·   Thumbstick: spin or raise the body',60,652);
+ ptex.needsUpdate=true}
+const vrBtns=[['exp','Explore'],['quiz','Quiz'],['skin','Skin'],['voice','Read aloud']].map(([id,label],i)=>{
+ const cv=document.createElement('canvas');cv.width=320;cv.height=120;const tex=new THREE.CanvasTexture(cv);
+ const mesh=new THREE.Mesh(new THREE.PlaneGeometry(.21,.079),new THREE.MeshBasicMaterial({map:tex,transparent:true}));
+ mesh.position.set(-.345+i*.23,-.15,0);mesh.userData={btn:id,label,cv,tex};panelG.add(mesh);return mesh});
+function drawBtn(mesh){const {cv,tex,label,btn}=mesh.userData,g=cv.getContext('2d'),on=isOn(btn);g.clearRect(0,0,320,120);
+ g.fillStyle=on?'#ff6b4a':'#ffffff';rr(g,4,4,312,112,56);g.fill();g.fillStyle=on?'#ffffff':'#14212b';
+ g.font=`700 44px ${F}`;g.textAlign='center';g.textBaseline='middle';g.fillText(label,160,64);tex.needsUpdate=true}
+
+/* ---------- state ---------- */
+let mode='explore',selected=null,hover=null,blink=null,voiceOn=false,quiz=null,qt=0,busy=false;
+const N=8;
+function isOn(b){return b==='exp'?mode==='explore':b==='quiz'?mode==='quiz':b==='skin'?skin.visible:voiceOn}
+function sync(){$('mExp').setAttribute('aria-pressed',mode==='explore');$('mQuiz').setAttribute('aria-pressed',mode==='quiz');
+ $('tSkin').setAttribute('aria-pressed',skin.visible);$('tVoice').setAttribute('aria-pressed',voiceOn);vrBtns.forEach(drawBtn)}
+function say(t){if(!voiceOn||!('speechSynthesis' in window))return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=.95;speechSynthesis.speak(u)}catch(e){}}
+function show(c){card=c;$('cd').style.background=c.color;$('ct').textContent=c.title;$('cb').textContent=c.body;$('cf').textContent=c.fact||'';
+ const x=$('cx');x.textContent='';
+ if(c.stars){const s=document.createElement('div');s.className='stars';s.textContent=c.stars;x.appendChild(s)}
+ if(c.done){const b=document.createElement('button');b.className='b go';b.textContent='Play again';b.onclick=()=>setMode('quiz');x.appendChild(b)}
+ drawPanel();say(c.title+'. '+c.body+' '+(c.fact||''))}
+function setMode(md){mode=md;clearTimeout(qt);busy=false;blink=null;selected=null;
+ if(md==='quiz')startQuiz();
+ else show({title:'Explore!',color:'#ff6b4a',body:'Tap any part inside the body to find out what it does.',fact:'Turn the skin off to see every part clearly.'});
+ sync()}
+function press(b){if(b==='exp')setMode('explore');else if(b==='quiz')setMode('quiz');else if(b==='skin'){skin.visible=!skin.visible;sync()}else{voiceOn=!voiceOn;sync();if(voiceOn)say(card.title+'. '+card.body+' '+(card.fact||''));else if('speechSynthesis' in window)speechSynthesis.cancel()}}
+function onPick(id){if(mode==='explore'){selected=id;const p=P[id];show({title:p.name,color:p.color,body:p.does,fact:'Fun fact: '+p.fact})}else answer(id)}
+
+const center=g=>new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+const starLine=()=>'★'.repeat(quiz.stars)+'☆'.repeat(N-quiz.stars);
+function startQuiz(){const ids=PARTS.map(p=>p.id);for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]]}
+ quiz={order:ids.slice(0,N),i:0,stars:0,tries:0};ask()}
+function ask(){const p=P[quiz.order[quiz.i]];quiz.tries=0;blink=null;selected=null;busy=false;
+ show({title:'Find the '+p.name.toLowerCase()+'!',color:'#ff6b4a',body:`Question ${quiz.i+1} of ${N}. Find it inside the body and tap it.`,fact:'',stars:starLine()})}
+function answer(id){if(busy||!quiz||quiz.i>=N)return;const t=quiz.order[quiz.i],p=P[t];
+ if(id===t){const first=quiz.tries===0;if(first)quiz.stars++;selected=t;blink=null;busy=true;burst(center(p.group));
+  show({title:first?'You found it!':'Got it!',color:p.color,body:`That's the ${p.name.toLowerCase()}! ${p.does}`,fact:first?'You earned a star.':'',stars:starLine()});
+  qt=setTimeout(()=>{quiz.i++;if(quiz.i<N)ask();else finish()},voiceOn?7000:3400)}
+ else{quiz.tries++;selected=id;const w=P[id];
+  show({title:'Not quite!',color:w.color,body:`That's the ${w.name.toLowerCase()}. Try again! Hint: ${p.hint}`,fact:quiz.tries>=2?'Look for the part that is blinking.':'',stars:starLine()});
+  if(quiz.tries>=2)blink=t}}
+function finish(){busy=false;selected=null;const s=quiz.stars;
+ show({title:'Quiz done!',color:'#f2a900',body:`You earned ${s} out of ${N} stars. ${s>=6?'You are an amazing body explorer!':s>=3?'Great job! Play again to beat your score.':'Nice try! Explore a little more, then play again.'}`,fact:'Press Quiz to play again.',stars:starLine(),done:true})}
+
+/* confetti */
+const bits=[],bitGeo=new THREE.PlaneGeometry(.03,.03);
+const bitMats=['#ff6b4a','#f2a900','#4cc9f0','#7bd389','#f48fb1'].map(c=>new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));
+function burst(p){for(let i=0;i<40;i++){const b=new THREE.Mesh(bitGeo,bitMats[i%5]);b.position.copy(p);
+ b.userData.v=new THREE.Vector3((Math.random()-.5)*1.6,.6+Math.random()*1.6,(Math.random()-.5)*1.6);b.userData.life=1.6;scene.add(b);bits.push(b)}}
+
+/* ---------- 2D controls ---------- */
+let camY=1.2,dist=2.6;
+const ray=new THREE.Raycaster(),ptrs=new Map();let moved=0,pinch=0;
+function pickAt(e){const r=canvas.getBoundingClientRect();ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),camera);return ray.intersectObjects(pickables,false)[0]}
+const pdist=()=>{const [a,b]=[...ptrs.values()];return Math.hypot(a.x-b.x,a.y-b.y)||1};
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});moved=0;if(ptrs.size===2){pinch=pdist();moved=99}});
+canvas.addEventListener('pointermove',e=>{const q=ptrs.get(e.pointerId);
+ if(!q){if(e.pointerType==='mouse'){const h=pickAt(e);hover=h?h.object.userData.part:null;canvas.style.cursor=hover?'pointer':'grab'}return}
+ const dx=e.clientX-q.x,dy=e.clientY-q.y;q.x=e.clientX;q.y=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);
+ if(ptrs.size===1){body.rotation.y+=dx*.01;camY=clamp(camY+dy*.004,.35,2.05)}
+ else if(ptrs.size===2){const d=pdist();if(pinch)dist=clamp(dist*pinch/d,.6,4.2);pinch=d}});
+canvas.addEventListener('pointerup',e=>{if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
+ if(ptrs.size===0&&moved<8){const h=pickAt(e);if(h)onPick(h.object.userData.part)}if(ptrs.size<2)pinch=0});
+canvas.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);pinch=0});
+canvas.addEventListener('pointerleave',()=>{if(!ptrs.size)hover=null});
+canvas.addEventListener('wheel',e=>{e.preventDefault();dist=clamp(dist*(1+e.deltaY*.001),.6,4.2)},{passive:false});
+addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'&&(e.key===' '||e.key==='Enter'))return;
+ if(e.key==='ArrowLeft')body.rotation.y-=.15;else if(e.key==='ArrowRight')body.rotation.y+=.15;
+ else if(e.key==='ArrowUp')camY=clamp(camY+.08,.35,2.05);else if(e.key==='ArrowDown')camY=clamp(camY-.08,.35,2.05);
+ else if(e.key==='+'||e.key==='=')dist=clamp(dist*.9,.6,4.2);else if(e.key==='-')dist=clamp(dist*1.1,.6,4.2)});
+$('mExp').onclick=()=>press('exp');$('mQuiz').onclick=()=>press('quiz');$('tSkin').onclick=()=>press('skin');$('tVoice').onclick=()=>press('voice');
+
+/* ---------- VR ---------- */
+const tmp=new THREE.Matrix4();
+const ctrls=[0,1].map(i=>{const c=renderer.xr.getController(i);
+ const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0xff6b4a}));
+ line.scale.z=4;c.add(line);c.add(new THREE.Mesh(new THREE.SphereGeometry(.012,12,8),new THREE.MeshBasicMaterial({color:0xff6b4a})));
+ c.userData.line=line;c.addEventListener('connected',()=>c.userData.on=true);c.addEventListener('disconnected',()=>c.userData.on=false);
+ c.addEventListener('selectstart',()=>{const h=xrHit(c);if(!h)return;if(h.object.userData.btn)press(h.object.userData.btn);else onPick(h.object.userData.part)});
+ rig.add(c);return c});
+function xrHit(c){tmp.identity().extractRotation(c.matrixWorld);ray.ray.origin.setFromMatrixPosition(c.matrixWorld);ray.ray.direction.set(0,0,-1).applyMatrix4(tmp);
+ return ray.intersectObjects(vrBtns.concat(pickables),false)[0]}
+if(navigator.xr&&navigator.xr.isSessionSupported){navigator.xr.isSessionSupported('immersive-vr').then(ok=>{if(ok)$('vr').hidden=false}).catch(()=>{})}
+$('vr').onclick=()=>{navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']}).then(s=>{
+  renderer.xr.setReferenceSpaceType('local-floor');renderer.xr.setSession(s)}).catch(()=>{
+  show({title:'VR could not start',color:'#ff6b4a',body:'VR mode did not start. Make sure you are in the Meta Quest browser, then press Enter VR again.',fact:''})})};
+renderer.xr.addEventListener('sessionstart',()=>{panelG.visible=true;body.position.y=0});
+renderer.xr.addEventListener('sessionend',()=>{panelG.visible=false;body.position.y=.08;hover=null;size()});
+
+/* ---------- loop ---------- */
+function size(){if(renderer.xr.isPresenting)return;const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+ if(renderer.xr.isPresenting){hover=null;
+  for(const c of ctrls){if(!c.userData.on)continue;const h=xrHit(c);c.userData.line.scale.z=h?h.distance:4;if(h&&h.object.userData.part)hover=h.object.userData.part}
+  for(const b of vrBtns)b.scale.setScalar(ctrls.some(c=>c.userData.on&&xrHit(c)?.object===b)?1.08:1);
+  const s=renderer.xr.getSession();if(s)for(const src of s.inputSources){const a=src.gamepad&&src.gamepad.axes;if(!a)continue;
+   const x=a[2]||0,y=a[3]||0;if(Math.abs(x)>.2)body.rotation.y+=x*dt*1.6;if(Math.abs(y)>.2)body.position.y=clamp(body.position.y-y*dt*.6,-.9,.4)}
+ }else{camera.position.set(0,camY,-1.5+dist);camera.lookAt(0,camY-.05,-1.5)}
+ for(const p of PARTS){let k=0;if(p.id===selected)k=.28+.12*Math.sin(t*4);if(p.id===hover)k=Math.max(k,.3);if(p.id===blink&&Math.sin(t*9)>0)k=.7;
+  for(const mt of p.mats)mt.emissive.copy(mt.color).multiplyScalar(k)}
+ if(!calm)for(const c of cells){c.rotation.x+=dt*.3;c.rotation.y+=dt*.2;c.position.y=c.userData.y+Math.sin(t*.6+c.userData.ph)*.15}
+ for(let i=bits.length-1;i>=0;i--){const b=bits[i],u=b.userData;u.life-=dt;u.v.y-=3*dt;b.position.addScaledVector(u.v,dt);b.rotation.x+=dt*6;b.rotation.y+=dt*4;
+  if(u.life<=0){scene.remove(b);bits.splice(i,1)}}
+ renderer.render(scene,camera)});
+
+setMode('explore');
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{drawPanel();vrBtns.forEach(drawBtn)});
+})();
+</script>
+</body></html>

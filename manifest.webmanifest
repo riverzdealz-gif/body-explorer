@@ -1,0 +1,17 @@
+{
+  "name": "Body Explorer VR",
+  "short_name": "Body Explorer",
+  "description": "Explore the human body in VR: tap organs to learn what they do, then take the quiz.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#cfe8f7",
+  "theme_color": "#ff6b4a",
+  "categories": ["education", "kids"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
